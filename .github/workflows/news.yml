@@ -30,7 +30,7 @@ jobs:
           # "1" = test mode: prints the posts without publishing. Anything but 0 stays in test mode.
           GEMINI_MODEL: gemini-flash-latest
           DRY_RUN: ${{ vars.DRY_RUN || '1' }}
-          MAX_POSTS_PER_RUN: ${{ vars.MAX_POSTS_PER_RUN || '2' }}
+          MAX_POSTS_PER_RUN: ${{ vars.MAX_POSTS_PER_RUN || '' }}
         run: python agent.py
 
       - name: save state
