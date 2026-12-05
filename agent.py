@@ -226,11 +226,14 @@ def main():
 
     candidates = [c for c in fetch_candidates() if c["link"] not in posted_links]
     print(f"{len(candidates)} fresh candidates")
+    for c in candidates:
+        print(f"  candidate {c['id']}: {c['title']} | {c['source']} | {c['date']}")
     if not candidates:
         return
 
     existing = fetch_blog_titles() | posted_titles
     posts = gemini_write(candidates, existing)
+    print(f"gemini returned {len(posts)} post(s)")
     by_id = {c["id"]: c for c in candidates}
 
     token = None
