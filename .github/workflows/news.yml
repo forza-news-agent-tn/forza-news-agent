@@ -5,6 +5,15 @@ on:
     - cron: "17 */6 * * *"   # every 6 hours (GitHub can be a few minutes late)
     - cron: "47 3,9,15,21 * * *"   # backup slots: GitHub sometimes skips scheduled runs
   workflow_dispatch:          # manual run button for testing
+    inputs:
+      pinned_confirm:
+        description: "digest of the reviewed pinned post (empty = normal run)"
+        required: false
+        default: ""
+
+concurrency:
+  group: news-agent
+  cancel-in-progress: false
 
 permissions:
   contents: write             # needed to commit posted.json state
@@ -32,13 +41,14 @@ jobs:
           GEMINI_MODEL: gemini-flash-latest
           DRY_RUN: ${{ vars.DRY_RUN || '1' }}
           MAX_POSTS_PER_RUN: ${{ vars.MAX_POSTS_PER_RUN || '' }}
+          PINNED_CONFIRM: ${{ inputs.pinned_confirm }}
         run: python agent.py
 
       - name: save state
+        if: always()
         run: |
           git config user.name "news-agent"
           git config user.email "news-agent@users.noreply.github.com"
           git add posted.json
           git commit -m "state update" || echo "no changes"
-          git pull --rebase origin main || true
-          git push
+          for i in 1 2 3; do git pull --rebase origin main && git push && break; sleep 5; done
