@@ -23,6 +23,13 @@ button{font:inherit;padding:12px 16px;border:0;border-radius:10px;cursor:pointer
 #msg{padding:10px;border-radius:8px;margin-bottom:10px;display:none}
 .ok{background:#e3f6e8;color:#14532d}.err{background:#fde8e8;color:#7f1d1d}
 .hide{display:none}
+#chatlog{height:300px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:4px;margin-bottom:8px}
+.b{max-width:85%;padding:9px 12px;border-radius:14px;white-space:pre-wrap;line-height:1.5;font-size:15px}
+.u{align-self:flex-start;background:#d71920;color:#fff;border-bottom-right-radius:4px}
+.a{align-self:flex-end;background:#eceef3;border-bottom-left-radius:4px}
+.n{align-self:center;background:#e3f6e8;color:#14532d;font-size:12.5px}
+#chatrow{display:flex;gap:8px}#chatrow input{flex:1}#chatrow button{width:auto;margin:0}
+details summary{cursor:pointer;font-weight:700;padding:4px 0}
 </style>
 </head>
 <body>
@@ -37,6 +44,13 @@ button{font:inherit;padding:12px 16px;border:0;border-radius:10px;cursor:pointer
 </div>
 
 <div id="panel" class="hide">
+  <div class="card">
+    <label>دردش مع الوكيل</label>
+    <div id="chatlog"><div class="b a">مرحبا. نجم نبدل الإعدادات (كلمات البحث، المصادر، الأسلوب، عدد المقالات، إيقاف/استئناف) ونشغل الدورة الآن. جرب: "ركز على الانتدابات" أو "شنوة آخر خبر كتبتو؟"</div></div>
+    <div id="chatrow"><input id="chatin" type="text" maxlength="600" placeholder="اكتب أمرك..."><button class="primary" id="send">ابعث</button></div>
+    <small>النشر الحقيقي ومفاتيح الحسابات ما يتبدلوش من الشات.</small>
+  </div>
+  <details class="card"><summary>الإعدادات اليدوية</summary>
   <div class="card">
     <div class="row"><input type="checkbox" id="paused"><label for="paused" style="margin:0">إيقاف الوكيل مؤقتا (ما يكتب والو)</label></div>
   </div>
@@ -66,6 +80,7 @@ button{font:inherit;padding:12px 16px;border:0;border-radius:10px;cursor:pointer
   <button class="primary" id="save">حفظ</button>
   <button class="secondary" id="run">شغّل الوكيل الآن</button>
   <small>النشر الحقيقي ومفاتيح الحسابات ما يتبدلوش من هنا.</small>
+  </details>
 </div>
 </div>
 <script>
@@ -94,6 +109,21 @@ $("enter").onclick=()=>{pw=$("pw").value;load()};
 $("pw").addEventListener("keydown",e=>{if(e.key==="Enter"){pw=$("pw").value;load()}});
 $("save").onclick=async()=>{try{const j=await api("PUT");fill(j.config);msg("تسجل. الوكيل يقراه في الدورة الجاية.",true)}catch(e){msg(e.message,false)}};
 $("run").onclick=async()=>{try{await api("POST","?run=1");msg("تحرك الوكيل، النتيجة بعد دقيقة تقريبا.",true)}catch(e){msg(e.message,false)}};
+const hist=[];
+function bub(t,c){const d=document.createElement("div");d.className="b "+c;d.textContent=t;$("chatlog").appendChild(d);$("chatlog").scrollTop=1e9}
+async function send(){
+  const t=$("chatin").value.trim();if(!t)return;$("chatin").value="";bub(t,"u");$("send").disabled=true;
+  try{
+    const r=await fetch("/api/chat",{method:"POST",headers:{"x-password":pw,"content-type":"application/json"},body:JSON.stringify({message:t,history:hist.slice(-8)})});
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(j.error||("خطأ "+r.status));
+    bub(j.reply,"a");hist.push({role:"user",text:t},{role:"agent",text:j.reply});
+    if(j.applied&&j.applied.type==="config"){fill(j.applied.config);bub("✓ تسجل التبديل","n")}
+    if(j.applied&&j.applied.type==="run")bub("✓ تحرك الوكيل","n");
+  }catch(e){bub(e.message,"n")}
+  $("send").disabled=false;$("chatin").focus();
+}
+$("send").onclick=send;$("chatin").addEventListener("keydown",e=>{if(e.key==="Enter")send()});
 if(pw)load();
 </script>
 </body>
