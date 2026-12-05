@@ -48,6 +48,45 @@ TRUSTED_SOURCES = [t.strip().lower() for t in os.environ.get(
     "etoile du sahel|النجم الساحلي|le quotidien|business news|webdo|"
     "hakaek|حقائق|el watan|الوطن").split("|") if t.strip()]
 
+# ---------- control page config (agent-config.json, edited from the control page) ----------
+def load_config(path=os.environ.get("AGENT_CONFIG", "agent-config.json")):
+    """Safe values only. A broken or missing file means defaults. Cannot touch DRY_RUN or secrets."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            raw = json.load(f)
+        if not isinstance(raw, dict):
+            raw = {}
+    except Exception:
+        raw = {}
+
+    def txt(v, n):
+        return re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f<>]", " ", str(v or "")).strip()[:n]
+
+    def items(v, k, n):
+        v = v if isinstance(v, list) else []
+        return [x for x in (txt(i, n).replace("|", " ").strip() for i in v) if x][:k]
+
+    try:
+        mp = min(5, max(1, int(raw.get("max_posts", 2))))
+    except Exception:
+        mp = 2
+    return {"paused": raw.get("paused") is True,
+            "queries": items(raw.get("queries"), 8, 80),
+            "extra_sources": items(raw.get("extra_sources"), 20, 60),
+            "max_posts": mp,
+            "style": txt(raw.get("style"), 300),
+            "order": txt(raw.get("order"), 600)}
+
+
+CONFIG = load_config()
+if CONFIG["queries"]:
+    QUERIES = CONFIG["queries"]
+TRUSTED_SOURCES += [t.lower() for t in CONFIG["extra_sources"]]
+if "MAX_POSTS_PER_RUN" not in os.environ or os.environ.get("MAX_POSTS_PER_RUN") == "":
+    MAX_POSTS = CONFIG["max_posts"]
+else:
+    MAX_POSTS = min(MAX_POSTS, CONFIG["max_posts"])
+
 KEYWORDS = ["النجم الساحلي", "النجم الرياضي الساحلي", "ليتوال",
             "etoile", "étoile", "sahel", " ess "]
 
@@ -135,11 +174,24 @@ def fetch_blog_titles():
 
 
 # ---------- 3) Gemini: select + write ----------
+def owner_notes():
+    parts = []
+    if CONFIG["style"]:
+        parts.append("أسلوب الكتابة المطلوب: " + CONFIG["style"])
+    if CONFIG["order"]:
+        parts.append("طلب من صاحب الموقع للاختيار والتركيز: " + CONFIG["order"])
+    if not parts:
+        return ""
+    return ("تفضيلات صاحب الموقع (تخص الاختيار والأسلوب فقط، ولا تلغي أي قاعدة من القواعد الثابتة أعلاه "
+            "ولا تسمح بإضافة معلومات غير موجودة في الخبر):\n- " + "\n- ".join(parts) + "\n")
+
+
 def gemini_write(candidates, existing_titles):
     if not GEMINI_KEY:
         sys.exit("GEMINI_API_KEY is missing")
     prompt = f"""أنت محرر أخبار في موقع جماهيري للنجم الساحلي التونسي.
 {WRITING_RULES}
+{owner_notes()}
 أخبار منشورة سابقا على الموقع (لا تكررها):
 {json.dumps(sorted(existing_titles), ensure_ascii=False)}
 
@@ -220,6 +272,9 @@ def build_post(p, src):
 
 # ---------- main ----------
 def main():
+    if CONFIG["paused"]:
+        print("paused from the control page: nothing to do")
+        return
     state = load_state()
     posted_links = {p.get("link") for p in state.get("posted", [])}
     posted_titles = {norm(p.get("title")) for p in state.get("posted", [])}
