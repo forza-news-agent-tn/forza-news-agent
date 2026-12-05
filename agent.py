@@ -255,13 +255,29 @@ def enrich(candidates, max_items=8):
     return out
 
 # ---------- 2) existing posts on the blog (for dedup) ----------
-def fetch_blog_titles():
-    titles = set()
+def norm_url(u):
+    from urllib.parse import unquote
+    return unquote((u or "").strip()).split("#")[0].rstrip("/").lower()
+
+
+def fetch_blog_state():
+    """(titles, source urls) of the latest 50 posts. Source URLs come from the byline links in the post body."""
+    titles, urls = set(), set()
     feed = feedparser.parse(
         f"https://www.blogger.com/feeds/{BLOG_ID}/posts/default?max-results=50")
     for e in feed.entries:
         titles.add(norm(e.get("title", "")))
-    return titles
+        body = ""
+        if e.get("content"):
+            body = e["content"][0].get("value", "")
+        body += " " + e.get("summary", "")
+        for h in re.findall(r'href="([^"]+)"', body):
+            urls.add(norm_url(h.replace("&amp;", "&")))
+    return titles, urls
+
+
+def fetch_blog_titles():
+    return fetch_blog_state()[0]
 
 
 # ---------- 3) Gemini: select + write ----------
@@ -378,10 +394,44 @@ def build_post(p, src):
     return title, body + byline
 
 
+
+# ---------- pinned single publish: only the exact reviewed post, only with its digest ----------
+def pinned_publish():
+    import hashlib
+    path = os.environ.get("PINNED_FILE", "pinned-post.json")
+    with open(path, encoding="utf-8") as f:
+        pin = json.load(f)
+    digest = hashlib.sha256((pin["title"] + "\n" + pin["html"]).encode("utf-8")).hexdigest()[:12]
+    if os.environ.get("PINNED_CONFIRM", "").strip() != digest:
+        sys.exit(f"pinned publish refused: confirm code does not match the reviewed post ({digest})")
+    state = load_state()
+    if any(p.get("link") == pin["link"] for p in state.get("posted", [])):
+        print("pinned post already published, nothing to do")
+        return
+    titles, urls = fetch_blog_state()
+    if norm(pin["title"]) in titles or norm_url(pin["real_url"]) in urls or norm_url(pin["link"]) in urls:
+        sys.exit("pinned post already on the blog, not publishing again")
+    text = fetch_article_text(pin["real_url"])
+    missing = [k for k in pin.get("required", []) if k not in text]
+    if len(text) < 150 or missing:
+        sys.exit(f"source changed or unreadable, not publishing (missing: {missing}, text length {len(text)})")
+    print("source recheck ok; publishing the exact reviewed post")
+    url = blogger_post(blogger_access_token(), pin["title"], pin["html"])
+    print(f"published: {pin['title']} -> {url}")
+    state.setdefault("posted", []).append({
+        "link": pin["link"], "title": pin["title"], "url": url,
+        "time": datetime.now(timezone.utc).isoformat()})
+    save_state(state)
+    r = requests.get(url, headers=_UA, timeout=30)
+    print(f"live check: HTTP {r.status_code}, title on page: {pin['title'][:30] in r.text}")
+
 # ---------- main ----------
 def main():
     if CONFIG["paused"]:
         print("paused from the control page: nothing to do")
+        return
+    if os.environ.get("PINNED_CONFIRM", "").strip():
+        pinned_publish()
         return
     state = load_state()
     posted_links = {p.get("link") for p in state.get("posted", [])}
@@ -394,8 +444,11 @@ def main():
     if not candidates:
         return
 
-    existing = fetch_blog_titles() | posted_titles
+    titles, blog_urls = fetch_blog_state()
+    existing = titles | posted_titles
     candidates = enrich(candidates)
+    candidates = [c for c in candidates if norm_url(c.get("real_url")) not in blog_urls
+                  and norm_url(c["link"]) not in blog_urls]
     print(f"{len(candidates)} candidate(s) with real article text")
     if not candidates:
         return
@@ -428,6 +481,13 @@ def main():
             print(f"--- ARTICLE TEXT: {src.get('article_text','')[:1500]}")
             print(f"--- SUMMARY: {src['summary']}\n")
             continue
+        # race guard: look at the live blog again right before publishing
+        live_titles, live_urls = fetch_blog_state()
+        if (norm(title) in live_titles or norm_url(src.get("real_url")) in live_urls
+                or norm_url(src["link"]) in live_urls):
+            print(f"skip, already on the blog: {title}")
+            existing.add(norm(title))
+            continue
         if token is None:
             token = blogger_access_token()
         url = blogger_post(token, title, html)
@@ -436,6 +496,7 @@ def main():
             "link": src["link"], "title": title,
             "url": url, "time": datetime.now(timezone.utc).isoformat()})
         existing.add(norm(title))
+        save_state(state)
         time.sleep(2)
 
     save_state(state)
