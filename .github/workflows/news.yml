@@ -3,6 +3,7 @@ name: news-agent
 on:
   schedule:
     - cron: "17 */6 * * *"   # every 6 hours (GitHub can be a few minutes late)
+    - cron: "47 3,9,15,21 * * *"   # backup slots: GitHub sometimes skips scheduled runs
   workflow_dispatch:          # manual run button for testing
 
 permissions:
