@@ -28,6 +28,7 @@ jobs:
           GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
           BLOGGER_BLOG_ID: ${{ secrets.BLOGGER_BLOG_ID }}
           # "1" = test mode: prints the posts without publishing. Set to 0 for real runs.
+          GEMINI_MODEL: gemini-flash-latest
           DRY_RUN: ${{ vars.DRY_RUN || '0' }}
           MAX_POSTS_PER_RUN: ${{ vars.MAX_POSTS_PER_RUN || '2' }}
         run: python agent.py
