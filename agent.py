@@ -432,6 +432,11 @@ def pinned_publish():
     missing = [k for k in pin.get("required", []) if k not in text]
     if len(text) < 150 or missing:
         sys.exit(f"source changed or unreadable, not publishing (missing: {missing}, text length {len(text)})")
+    for extra in pin.get("extra_checks", []):
+        t2 = fetch_article_text(extra["url"])
+        miss2 = [k for k in extra.get("required", []) if k not in t2]
+        if len(t2) < 150 or miss2:
+            sys.exit(f"second source changed or unreadable, not publishing (missing: {miss2})")
     print("source recheck ok; publishing the exact reviewed post")
     url = blogger_post(blogger_access_token(), pin["title"], pin["html"])
     print(f"published: {pin['title']} -> {url}")
