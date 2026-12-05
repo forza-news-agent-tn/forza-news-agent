@@ -154,7 +154,7 @@ def fetch_candidates():
             items.append({
                 "id": len(items),
                 "title": title,
-                "source": (e.get("source") or {}).get("title", ""),
+                "source": (e.get("source") or {}).get("title", "").strip(" |-\u00a0"),
                 "date": dt.strftime("%Y-%m-%d %H:%M UTC"),
                 "link": link,
                 "summary": re.sub(r"<[^>]+>", " ", e.get("summary", ""))[:600],
@@ -162,6 +162,97 @@ def fetch_candidates():
     items.sort(key=lambda x: x["date"], reverse=True)
     return items
 
+
+
+# ---------- article text (so posts only state facts found in the real article) ----------
+from html.parser import HTMLParser
+from urllib.parse import quote as _q
+_UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36"}
+
+
+def resolve_gnews(link, timeout=20):
+    """Google News RSS link -> real article URL, or '' on failure."""
+    m = re.search(r"/(?:rss/)?articles/([^/?]+)", link)
+    if not m:
+        return ""
+    gid = m.group(1)
+    try:
+        page = requests.get(f"https://news.google.com/rss/articles/{gid}", headers=_UA, timeout=timeout).text
+        sg = re.search(r'data-n-a-sg="([^"]+)"', page)
+        ts = re.search(r'data-n-a-ts="([^"]+)"', page)
+        if not sg or not ts:
+            return ""
+        inner = ('["garturlreq",[["X","X",["X","X"],null,null,1,1,"US:en",null,1,null,null,null,null,null,0,1],'
+                 '"X","X",1,[1,1,1],1,1,null,0,0,null,0],"%s",%s,"%s"]' % (gid, ts.group(1), sg.group(1)))
+        body = "f.req=" + _q(json.dumps([[["Fbv4je", inner, None, "generic"]]]))
+        r = requests.post("https://news.google.com/_/DotsSplashUi/data/batchexecute",
+                          headers={**_UA, "content-type": "application/x-www-form-urlencoded;charset=UTF-8"},
+                          data=body, timeout=timeout)
+        parsed = json.loads(r.text.split("\n\n")[1])[:-2]
+        url = json.loads(parsed[0][2])[1]
+        return url if url.startswith("http") else ""
+    except Exception as e:
+        print("  resolve failed:", type(e).__name__)
+        return ""
+
+
+class _TextGrab(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.skip, self.in_p, self.paras, self.meta = 0, False, [], ""
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag in ("script", "style", "noscript", "nav", "footer", "header", "aside", "form"):
+            self.skip += 1
+        elif tag == "p" and not self.skip:
+            self.in_p = True
+            self.paras.append("")
+        elif tag == "meta" and a.get("property") in ("og:description",) and a.get("content"):
+            self.meta = a["content"]
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style", "noscript", "nav", "footer", "header", "aside", "form"):
+            self.skip = max(0, self.skip - 1)
+        elif tag == "p":
+            self.in_p = False
+
+    def handle_data(self, data):
+        if self.in_p and not self.skip:
+            self.paras[-1] += data
+
+
+def fetch_article_text(url, timeout=20, limit=3000):
+    try:
+        r = requests.get(url, headers=_UA, timeout=timeout)
+        r.encoding = r.apparent_encoding if not r.encoding or r.encoding.lower() == "iso-8859-1" else r.encoding
+        g = _TextGrab()
+        g.feed(r.text)
+        paras = [re.sub(r"\s+", " ", p).strip() for p in g.paras]
+        paras = [p for p in paras if len(p) > 40]
+        text = " ".join(paras)
+        if len(text) < 200 and g.meta:
+            text = g.meta.strip()
+        return text[:limit]
+    except Exception as e:
+        print("  article fetch failed:", type(e).__name__)
+        return ""
+
+
+def enrich(candidates, max_items=8):
+    """Add article_text and the real URL. Items without usable article text are dropped."""
+    out = []
+    for c in candidates[:max_items]:
+        real = resolve_gnews(c["link"])
+        text = fetch_article_text(real) if real else ""
+        if len(text) < 150:
+            print(f"  no article text, skipped: {c['title'][:60]}")
+            continue
+        c["real_url"], c["article_text"] = real, text
+        out.append(c)
+    for i, c in enumerate(out):
+        c["id"] = i
+    return out
 
 # ---------- 2) existing posts on the blog (for dedup) ----------
 def fetch_blog_titles():
@@ -198,18 +289,35 @@ def gemini_write(candidates, existing_titles):
 الأخبار المرشحة (JSON):
 {json.dumps(candidates, ensure_ascii=False)}
 
+لكل خبر حقل article_text فيه نص المقال الحقيقي. اكتب فقط معلومات موجودة في article_text (أسماء، أرقام، تواريخ، تصريحات). لا تضف أي تفاصيل أو تحليل من عندك. إذا النص ناقص أو لا يؤكد العنوان، لا تكتب عن هذا الخبر. الانتقالات غير المؤكدة تُكتب "في انتظار التأكيد الرسمي".
 اختر على الأكثر {MAX_POSTS} أخبار جديدة مهمة.
 أجب بصيغة JSON فقط بهذا الشكل:
 {{"posts": [{{"id": <رقم الخبر>, "post_title": "<عنوان>", "post_html": "<فقرات قصيرة داخل وسوم p فقط>"}}]}}
 إذا لا يوجد خبر جديد يستحق، أجب: {{"posts": []}}"""
-    r = requests.post(
-        f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent",
-        params={"key": GEMINI_KEY},
-        json={"contents": [{"parts": [{"text": prompt}]}],
-              "generationConfig": {"response_mime_type": "application/json",
-                                   "temperature": 0.4}},
-        timeout=120)
-    r.raise_for_status()
+    r = None
+    for attempt in range(4):
+        for model in (GEMINI_MODEL, "gemini-flash-lite-latest"):
+            try:
+                r = requests.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                    headers={"x-goog-api-key": GEMINI_KEY},
+                    json={"contents": [{"parts": [{"text": prompt}]}],
+                          "generationConfig": {"response_mime_type": "application/json",
+                                               "temperature": 0.3}},
+                    timeout=120)
+            except requests.RequestException as e:
+                print(f"gemini {model} request error: {type(e).__name__}")
+                r = None
+                continue
+            if r.status_code == 200:
+                break
+            print(f"gemini {model} returned HTTP {r.status_code}")
+            r = None
+        if r is not None:
+            break
+        time.sleep(8 * (attempt + 1))
+    if r is None:
+        sys.exit("Gemini unavailable after retries (no post written, will retry next run)")
     parts = r.json()["candidates"][0]["content"]["parts"]
     text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
     text = re.sub(r"^```(json)?|```$", "", text.strip(), flags=re.M).strip()
@@ -265,7 +373,7 @@ def build_post(p, src):
     body = clean_html(p.get("post_html", ""))
     if not title or not body:
         return None, None
-    byline = (f'<p>المصدر: <a href="{esc(src["link"])}" rel="nofollow noopener">'
+    byline = (f'<p>المصدر: <a href="{esc(src.get("real_url") or src["link"])}" rel="nofollow noopener">'
               f'{esc(src["source"])}</a></p>')
     return title, body + byline
 
@@ -287,6 +395,10 @@ def main():
         return
 
     existing = fetch_blog_titles() | posted_titles
+    candidates = enrich(candidates)
+    print(f"{len(candidates)} candidate(s) with real article text")
+    if not candidates:
+        return
     posts = gemini_write(candidates, existing)
     print(f"gemini returned {len(posts)} post(s)")
     by_id = {c["id"]: c for c in candidates}
@@ -312,6 +424,8 @@ def main():
             print(f"DRY RUN (nothing published)\nPOST TITLE: {title}\n{html}")
             print(f"--- ORIGINAL: {src['title']} | {src['source']} | {src['date']}")
             print(f"--- LINK: {src['link']}")
+            print(f"--- REAL URL: {src.get('real_url')}")
+            print(f"--- ARTICLE TEXT: {src.get('article_text','')[:1500]}")
             print(f"--- SUMMARY: {src['summary']}\n")
             continue
         if token is None:
