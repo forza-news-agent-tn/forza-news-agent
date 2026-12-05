@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>لوحة وكيل الأخبار</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,"Segoe UI",Tahoma,Arial,sans-serif;background:#f4f5f7;color:#1a1a1a}
+.wrap{max-width:560px;margin:0 auto;padding:16px}
+h1{font-size:20px;margin:8px 0 16px}
+.card{background:#fff;border-radius:12px;padding:14px;margin-bottom:12px;box-shadow:0 1px 3px #0001}
+label{display:block;font-weight:600;margin-bottom:6px;font-size:15px}
+small{display:block;color:#666;margin-top:4px;font-size:12.5px}
+input[type=text],input[type=password],textarea,select{width:100%;padding:10px;border:1px solid #ccd;border-radius:8px;font:inherit;background:#fff}
+textarea{min-height:80px;resize:vertical}
+button{font:inherit;padding:12px 16px;border:0;border-radius:10px;cursor:pointer;width:100%;margin-top:8px}
+.primary{background:#d71920;color:#fff;font-weight:700}
+.secondary{background:#e8e9ee;color:#222}
+.row{display:flex;align-items:center;gap:10px}
+.row input[type=checkbox]{width:22px;height:22px}
+#msg{padding:10px;border-radius:8px;margin-bottom:10px;display:none}
+.ok{background:#e3f6e8;color:#14532d}.err{background:#fde8e8;color:#7f1d1d}
+.hide{display:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>لوحة وكيل أخبار النجم الساحلي</h1>
+<div id="msg"></div>
+
+<div id="login" class="card">
+  <label for="pw">كلمة السر</label>
+  <input id="pw" type="password" autocomplete="current-password">
+  <button class="primary" id="enter">دخول</button>
+</div>
+
+<div id="panel" class="hide">
+  <div class="card">
+    <div class="row"><input type="checkbox" id="paused"><label for="paused" style="margin:0">إيقاف الوكيل مؤقتا (ما يكتب والو)</label></div>
+  </div>
+  <div class="card">
+    <label for="order">أمر مفتوح للوكيل</label>
+    <textarea id="order" maxlength="600" placeholder="مثال: ركز على أخبار الانتدابات، وما تكتبش على الكرة الطائرة"></textarea>
+    <small>يقراه الوكيل في الدورة الجاية (كل 6 سوايع) وما يبدلش قواعد الأمان.</small>
+  </div>
+  <div class="card">
+    <label for="queries">كلمات البحث (كلمة في كل سطر)</label>
+    <textarea id="queries" placeholder="النجم الساحلي&#10;Etoile du Sahel"></textarea>
+    <small>إذا خليتها فارغة يستعمل الكلمات المبدئية.</small>
+  </div>
+  <div class="card">
+    <label for="sources">مصادر إضافية موثوقة (اسم في كل سطر)</label>
+    <textarea id="sources"></textarea>
+    <small>تتزاد للقائمة الموثوقة الموجودة، ما تحذفهاش.</small>
+  </div>
+  <div class="card">
+    <label for="maxp">أقصى عدد مقالات في الدورة</label>
+    <select id="maxp"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select>
+  </div>
+  <div class="card">
+    <label for="style">أسلوب الكتابة</label>
+    <input id="style" type="text" maxlength="300" placeholder="مثال: قصير ومباشر، بدون مبالغة">
+  </div>
+  <button class="primary" id="save">حفظ</button>
+  <button class="secondary" id="run">شغّل الوكيل الآن</button>
+  <small>النشر الحقيقي ومفاتيح الحسابات ما يتبدلوش من هنا.</small>
+</div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+let pw=sessionStorage.getItem("pw")||"";
+function msg(t,ok){const m=$("msg");m.textContent=t;m.className=ok?"ok":"err";m.style.display="block";setTimeout(()=>m.style.display="none",6000)}
+async function api(method,qs){
+  const r=await fetch("/api/config"+(qs||""),{method,headers:{"x-password":pw,"content-type":"application/json"},
+    body:method==="PUT"?JSON.stringify(read()):undefined});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(j.error||("خطأ "+r.status));
+  return j;
+}
+function fill(c){
+  $("paused").checked=!!c.paused;$("order").value=c.order||"";
+  $("queries").value=(c.queries||[]).join("\n");$("sources").value=(c.extra_sources||[]).join("\n");
+  $("maxp").value=String(c.max_posts||2);$("style").value=c.style||"";
+}
+function read(){return{paused:$("paused").checked,order:$("order").value,queries:$("queries").value,
+  extra_sources:$("sources").value,max_posts:$("maxp").value,style:$("style").value}}
+async function load(){
+  try{const j=await api("GET");fill(j.config);$("login").classList.add("hide");$("panel").classList.remove("hide");sessionStorage.setItem("pw",pw)}
+  catch(e){sessionStorage.removeItem("pw");$("login").classList.remove("hide");$("panel").classList.add("hide");msg(e.message,false)}
+}
+$("enter").onclick=()=>{pw=$("pw").value;load()};
+$("pw").addEventListener("keydown",e=>{if(e.key==="Enter"){pw=$("pw").value;load()}});
+$("save").onclick=async()=>{try{const j=await api("PUT");fill(j.config);msg("تسجل. الوكيل يقراه في الدورة الجاية.",true)}catch(e){msg(e.message,false)}};
+$("run").onclick=async()=>{try{await api("POST","?run=1");msg("تحرك الوكيل، النتيجة بعد دقيقة تقريبا.",true)}catch(e){msg(e.message,false)}};
+if(pw)load();
+</script>
+</body>
+</html>
