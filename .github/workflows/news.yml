@@ -1,0 +1,41 @@
+# GitHub Actions workflow. Put this file at: .github/workflows/news.yml
+name: news-agent
+on:
+  schedule:
+    - cron: "17 */6 * * *"   # every 6 hours (GitHub can be a few minutes late)
+  workflow_dispatch:          # manual run button for testing
+
+permissions:
+  contents: write             # needed to commit posted.json state
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install feedparser requests
+
+      - name: run the agent
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
+          BLOGGER_BLOG_ID: ${{ secrets.BLOGGER_BLOG_ID }}
+          # "1" = test mode: prints the posts without publishing. Set to 0 for real runs.
+          DRY_RUN: ${{ vars.DRY_RUN || '0' }}
+          MAX_POSTS_PER_RUN: ${{ vars.MAX_POSTS_PER_RUN || '2' }}
+        run: python agent.py
+
+      - name: save state
+        run: |
+          git config user.name "news-agent"
+          git config user.email "news-agent@users.noreply.github.com"
+          git add posted.json
+          git commit -m "state update" || echo "no changes"
+          git push
