@@ -420,7 +420,7 @@ def pinned_publish():
         pin = json.load(f)
     digest = hashlib.sha256((pin["title"] + "\n" + pin["html"]).encode("utf-8")).hexdigest()[:12]
     if os.environ.get("PINNED_CONFIRM", "").strip() != digest:
-        sys.exit(f"pinned publish refused: confirm code does not match the reviewed post ({digest})")
+        sys.exit(f"pinned publish refused: confirm code does not match the reviewed post")
     state = load_state()
     if any(p.get("link") == pin["link"] for p in state.get("posted", [])):
         print("pinned post already published, nothing to do")
