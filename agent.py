@@ -28,7 +28,7 @@ GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-flash-latest")
 GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "")
 GOOGLE_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "")
 GOOGLE_REFRESH_TOKEN = os.environ.get("GOOGLE_REFRESH_TOKEN", "")
-MAX_POSTS = int(os.environ.get("MAX_POSTS_PER_RUN", "2"))
+MAX_POSTS = int(os.environ.get("MAX_POSTS_PER_RUN") or "2")
 MAX_AGE_HOURS = int(os.environ.get("MAX_AGE_HOURS", "48"))
 # Safe default: anything except an explicit "0" keeps test mode on.
 DRY_RUN = os.environ.get("DRY_RUN", "1").strip() != "0"
