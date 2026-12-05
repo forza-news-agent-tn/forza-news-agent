@@ -293,6 +293,22 @@ def owner_notes():
             "ولا تسمح بإضافة معلومات غير موجودة في الخبر):\n- " + "\n- ".join(parts) + "\n")
 
 
+def parse_posts(r):
+    """List of post dicts from a Gemini response, or None if the answer is unusable."""
+    try:
+        parts = r.json()["candidates"][0]["content"]["parts"]
+        text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+        text = re.sub(r"^```(json)?|```$", "", text.strip(), flags=re.M).strip()
+        data = json.loads(text)
+        if isinstance(data, dict):
+            data = data.get("posts", [])
+        if not isinstance(data, list):
+            return None
+        return [p for p in data if isinstance(p, dict)]
+    except Exception:
+        return None
+
+
 def gemini_write(candidates, existing_titles):
     if not GEMINI_KEY:
         sys.exit("GEMINI_API_KEY is missing")
@@ -326,18 +342,19 @@ def gemini_write(candidates, existing_titles):
                 r = None
                 continue
             if r.status_code == 200:
-                break
+                posts = parse_posts(r)
+                if posts is not None:
+                    return posts
+                print(f"gemini {model}: unusable answer, trying the next one")
+                r = None
+                continue
             print(f"gemini {model} returned HTTP {r.status_code}")
             r = None
         if r is not None:
             break
         time.sleep(8 * (attempt + 1))
-    if r is None:
-        sys.exit("Gemini unavailable after retries (no post written, will retry next run)")
-    parts = r.json()["candidates"][0]["content"]["parts"]
-    text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
-    text = re.sub(r"^```(json)?|```$", "", text.strip(), flags=re.M).strip()
-    return json.loads(text).get("posts", [])
+    print("Gemini unavailable or unusable after retries: no post written this run, will retry next run")
+    return []
 
 
 # ---------- 4) Blogger publish ----------
@@ -403,7 +420,7 @@ def pinned_publish():
         pin = json.load(f)
     digest = hashlib.sha256((pin["title"] + "\n" + pin["html"]).encode("utf-8")).hexdigest()[:12]
     if os.environ.get("PINNED_CONFIRM", "").strip() != digest:
-        sys.exit(f"pinned publish refused: confirm code does not match the reviewed post")
+        sys.exit(f"pinned publish refused: confirm code does not match the reviewed post ({digest})")
     state = load_state()
     if any(p.get("link") == pin["link"] for p in state.get("posted", [])):
         print("pinned post already published, nothing to do")
